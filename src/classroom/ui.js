@@ -76,10 +76,10 @@ const Tutor=(()=>{
     return svg+'</svg>'
   }
   let proposal
-  function plan(k){
+  function plan(k,rotated){
     if(hq.over||!A.expandable(game,k))return
     cancel()
-    const plot=A.plan(game,k),w=A.course(game,k)
+    const plot=rotated||A.plan(game,k),w=A.course(game,k)
     proposal={site:game,plot}
     const [name,cost,role]=H.rooms[k],[profession,hire,wage]=H.roles[role]
     const count=game.rooms.filter(r=>r.type===k).length
@@ -97,15 +97,18 @@ const Tutor=(()=>{
         A.passed(game)?'本院已通关，继续接收复习病例。~This hospital is clear. New patients bring review cases.':
         '本周病例均已通过或已派出。复诊或全院通关后才有空余病例。~All cases this week are passed or assigned. Wait for retries or clear the hospital for review.'
     }
+    const invalid=H.check({...game,blocks:game.blocks,cash:Infinity},plot)
     const total=cost+hire
-    let html='<div class="blueprint"><figure>'+floorPlan(plot)+'<figcaption>'+t('绿色为新诊室，黄色为门口~Green room · yellow door')+'</figcaption></figure><div>'+
+    let html='<div class="blueprint"><figure>'+floorPlan(plot)+'<figcaption>'+t('绿色为新诊室，黄色为门口~Green room · yellow door')+'</figcaption>'+
+      b('turnPlan',H.arrow(plot.dir)+t(' 旋转科室 R~ Rotate room R'))+'</figure><div>'+
       '<b>'+(w?'W'+w.number+' · '+t(w.title):Locale.text(name))+'</b>'+info(t(note))+
       row(t('建造~Build')+' · 5 × 5',price(cost))+
       row(t('招聘~Hire')+' · '+Locale.text(profession),price(hire),t('日薪 ~Daily ')+price(wage))+
       row(t('可用资金~Cash'),price(game.cash))+'</div></div>'
+    if(invalid)html+=info('<b class="red">'+Locale.text(invalid)+' · '+t('请旋转门口或手动选址~Rotate the door or place manually')+'</b>')
     if(game.cash<total)html+=info(t('建造并招聘还差 ~Build and hire needs another ')+price(total-game.cash))
-    html+=actions(b('choose:'+k,'手动选址~Place manually'),game.cash>=cost?b('construct:room',t('仅建房 ~Build only ')+price(cost)):'',
-      game.cash>=total?b('construct:team',t('建造并招聘 ~Build & hire ')+price(total),'ok'):'')
+    html+=actions(b('choose:'+k,'手动选址~Place manually'),!invalid&&game.cash>=cost?b('construct:room',t('仅建房 ~Build only ')+price(cost)):'',
+      !invalid&&game.cash>=total?b('construct:team',t('建造并招聘 ~Build & hire ')+price(total),'ok'):'')
     desk(title,'build',html,'plan')
   }
   function construct(hire){
@@ -536,6 +539,11 @@ const Tutor=(()=>{
       case 'visit':case 'buySite':case 'passSite':case 'claim':case 'offerSite':case 'switchSlot':return true
       case 'extensions':extensions();break
       case 'plan':plan(arg);break
+      case 'turnPlan':{
+        const plot=proposal?.plot
+        if(plot&&proposal.site===game)plan(plot.type,{...plot,dir:H.turn(plot.dir)})
+        break
+      }
       case 'construct':construct(arg==='team');break
       case 'expand':case 'land':land(arg);break
       case 'east':

@@ -644,9 +644,9 @@ const Art = (() => {
       if(n!==1)for(const x of [4,10])rect(x,n===0?9:8,1,1,ink)
     })
   }
-  function scan(type,frame){
-    return sprite('scan'+type+frame,96,77,()=>{
-      c.translate(48,57)
+  function scan(type,frame,rev=false){
+    return sprite('scan'+type+frame+rev,96,77,()=>{
+      c.translate(48,57);if(rev)c.scale(-1,1)
       const slide=Math.round(Math.sin(Math.PI*frame/32)*16)
       c.save()
       c.beginPath();c.rect(-44,-41,52,55);c.clip()

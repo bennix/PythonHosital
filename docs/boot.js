@@ -1,6 +1,6 @@
 // A single first-visit reload enables blocking input() in the dedicated Python worker.
 window.readyToPlay = (async () => {
-  if (!('serviceWorker' in navigator) || !isSecureContext || self !== top) return
+  if (location.protocol==='file:' || !('serviceWorker' in navigator) || !isSecureContext || self !== top) return
   try {
     const registration = await navigator.serviceWorker.register('./isolation.js')
     if (crossOriginIsolated || navigator.serviceWorker.controller?.scriptURL === new URL('isolation.js',location.href).href) return

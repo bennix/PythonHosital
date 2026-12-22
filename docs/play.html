@@ -421,11 +421,17 @@ html:lang(en) #sheet .row button{white-space:nowrap}
 #terminal button{color:var(--ink)}
 .consultation :is(.repair input,textarea):disabled{opacity:1;-webkit-text-fill-color:#c7dddb}
 
+.blueprint figure .action{margin-top:9px;color:var(--ink)}
+#tool.roomTool{flex-wrap:wrap;width:max-content;justify-content:center;gap:7px}
+#tool.roomTool .action{padding:6px 9px 8px}
+#tool.roomTool [data-do=rotate]{background:#ffdc73}
+@media(max-width:620px){#tool.roomTool{bottom:154px}#tool.roomTool .action{padding-inline:7px}}
+
 </style>
 <script>
 // A single first-visit reload enables blocking input() in the dedicated Python worker.
 window.readyToPlay = (async () => {
-  if (!('serviceWorker' in navigator) || !isSecureContext || self !== top) return
+  if (location.protocol==='file:' || !('serviceWorker' in navigator) || !isSecureContext || self !== top) return
   try {
     const registration = await navigator.serviceWorker.register('./isolation.js')
     if (crossOriginIsolated || navigator.serviceWorker.controller?.scriptURL === new URL('isolation.js',location.href).href) return
@@ -1120,7 +1126,19 @@ const Hospital = (() => {
     log(hq,locations[id].name+'地块限时挂牌，可在院区面板购买。')
   }
   const directions=[[0,1],[1,0],[-1,0],[0,-1]]
-  const door=(r,step=3)=>({x:r.x+2+directions[r.dir][0]*step,y:r.y+2+directions[r.dir][1]*step})
+  // Preserve saved direction IDs. Local +y is the front of every room.
+  const turn=dir=>[2,0,3,1][dir]
+  const arrow=dir=>['↙','↘','↖','↗'][dir]
+  function roomPoint(r,x,y){
+    const [dx,dy]=directions[r.dir]
+    return {x:r.x+2+dy*(x-2)+dx*(y-2),y:r.y+2-dx*(x-2)+dy*(y-2)}
+  }
+  const door=(r,step=3)=>roomPoint(r,2,2+step)
+  const mirror=r=>directions[r.dir][0]!==0
+  function wallSide(r){
+    const [dx,dy]=directions[r.dir]
+    return dy>0?0:dx>0?1:dy<0?2:3
+  }
   const inside=(p,r)=>p.x>=r.x&&p.y>=r.y&&p.x<r.x+5&&p.y<r.y+5
   const entry={x:8,y:17},exit={x:9,y:17}
   const threshold=17.5
@@ -1182,14 +1200,12 @@ const Hospital = (() => {
   const worker=(s,r)=>s.staff.find(a=>a.job===r.id)
   const waiting=(s,r)=>s.patients.filter(p=>p.room===r.id&&['walk','wait'].includes(p.mode))
   const openDoor=r=>r.type==='desk'?{x:r.x,y:r.y+1}:door(r)
-  const centre=r=>r.type==='desk'?openDoor(r):{
-    x:r.x+(r.type==='ward'?2.4:r.type==='audio'?2.1:2.95),
-    y:r.y+(r.type==='ward'?3.1:2.55)
-  }
+  const centre=r=>r.type==='desk'?openDoor(r):roomPoint(r,
+    r.type==='ward'?2.4:r.type==='audio'?2.1:2.95,r.type==='ward'?3.1:2.55)
   function station(r){
     if(r.type==='desk')return {x:r.x-.08,y:r.y-.24}
     const [x,y]=({lab:[1.25,1.72],bubble:[1.1,2.75],ward:[1.15,3.2],gp:[1.1,1.87],drug:[1.15,2.06],thaw:[1,2],audio:[1.15,2.65]})[r.type]||[1.35,2.5]
-    return {x:r.x+x,y:r.y+y}
+    return roomPoint(r,x,y)
   }
   const exits=r=>r.type==='desk'?[]:[door(r,2),openDoor(r)]
   const hasLounge=s=>s.rooms.some(r=>r.type==='lounge')
@@ -1220,6 +1236,22 @@ const Hospital = (() => {
     s.nextRadio??=s.t+5;s.radioIndex??=0
     s.auditBaseline??={cured:s.cured,lost:s.lost}
     for(const p of s.patients)p.mood??=80
+    // Old saves used the same interior for every door. Keep in-flight visits intact.
+    if(!s.oriented){
+      for(const a of s.staff){
+        const r=byId(s,a.job)
+        if(!r||r.type==='desk')continue
+        if(a.mode==='work')Object.assign(a,station(r))
+        if(a.mode==='arrive'&&a.path.length)a.path[a.path.length-1]=station(r)
+      }
+      for(const p of s.patients){
+        const r=byId(s,p.room)
+        if(!r||r.type==='desk')continue
+        if(['consult','treat'].includes(p.mode))Object.assign(p,centre(r))
+        if(p.mode==='enter'&&p.path.length)p.path[p.path.length-1]=centre(r)
+      }
+      s.oriented=true
+    }
     Object.defineProperty(s,'blocks',{value:grid(s),writable:true,enumerable:false,configurable:true})
     return s
   }
@@ -1236,14 +1268,26 @@ const Hospital = (() => {
     }
     return prev
   }
-  function route(s,from,to){
-    if(from.y>entry.y)return [entry,...route(s,entry,to)]
-    const start=at(from),prev=reach(s,start,s.blocks,to)
-    if(!prev.has(key(to)))return []
+  // null means unreachable. An empty path means the walker is already there.
+  function pathTo(s,from,to,blocks=s.blocks){
+    if(!pass(s,to,blocks))return null
+    if(from.y>entry.y){
+      const rest=pathTo(s,entry,to,blocks)
+      return rest&&[entry,...rest]
+    }
+    const start=at(from),prev=reach(s,start,blocks,to)
+    if(!prev.has(key(to)))return null
     let path=[]
     for(let n=to;key(n)!==key(start);n=prev.get(key(n)))path.push(n)
     if(distance(from,start)>.02)path.push(start)
     return path.reverse()
+  }
+  const route=(s,from,to)=>pathTo(s,from,to)||[]
+  function previewRoute(s,b){
+    const from=s.rooms.find(r=>r.type===(specialty(b.type)?'gp':'desk'))
+    const start=from?openDoor(from):entry
+    const path=pathTo(s,start,openDoor(b),grid(s,b))
+    return path?[start,...path,door(b,2)]:[]
   }
   function footprint(b){
     if(b.type==='desk')return {x:b.x-1,y:b.y,w:3,h:1}
@@ -1282,7 +1326,7 @@ const Hospital = (() => {
       if(p.mode==='shop'){
         const machine=s.items.find(m=>m.id===p.shop),spot=p.path.at(-1)||at(p)
         if(machine&&pass(s,spot)){
-          if(p.path.some(tile=>!pass(s,tile)))p.path=route(s,p,spot)
+          p.path=route(s,p,spot)
         }else{
           Object.assign(p,{mode:'seek',path:[],shop:null})
           if(machine)shop(s,p,machine.type)
@@ -1290,13 +1334,34 @@ const Hospital = (() => {
       }
       if(p.mode==='wait'||p.mode==='walk'){
         if(!byId(s,p.room)||!pass(s,p.spot)||p.seat&&!s.items.some(m=>m.id===p.seat.id))requeue(p)
-        else if(p.mode==='walk'&&p.path.some(tile=>tile.y<18&&!pass(s,tile)))p.path=route(s,p,p.spot)
+        else if(p.mode==='walk'){
+          const path=pathTo(s,p,p.spot)
+          if(path)p.path=path
+          else requeue(p)
+        }
       }
       if(p.mode==='enter'&&pass(s,at(p))){const r=byId(s,p.room);p.path=[...route(s,p,openDoor(r)),...exits(r).reverse(),centre(r)]}
       if(p.mode==='leave'&&p.y<=17)p.path=[...route(s,p,exit),{x:exit.x,y:20}]
     }
     for(const a of s.staff)if(a.mode==='arrive'&&pass(s,at(a)))send(s,a,byId(s,a.job))
     assign(s)
+  }
+  function rotateRoom(s,r){
+    if(!r||r.type==='desk'||!s.rooms.includes(r))return '岗位不可用'
+    if(s.patients.some(p=>p.room===r.id&&['enter','consult','treat','exit'].includes(p.mode)))return '诊疗中，请等患者出门'
+    const a=worker(s,r)
+    if(a&&a.mode!=='work')return '员工正在进出'
+    let dir=r.dir
+    for(let n=0;n<3;n++){
+      dir=turn(dir)
+      if(!pathTo(s,entry,openDoor({...r,dir})))continue
+      r.dir=dir
+      if(a)Object.assign(a,station(r))
+      for(const p of waiting(s,r))requeue(p)
+      changeMap(s)
+      return ''
+    }
+    return '门口或通道受阻'
   }
   function build(s,b){
     const why=check(s,b)
@@ -1423,7 +1488,8 @@ const Hospital = (() => {
           spot={x:k%64,y:Math.floor(k/64)};break
         }
       }
-      Object.assign(p,{mode:'walk',room:r.id,path:route(s,p,spot),spot,seat})
+      const path=pathTo(s,p,spot)
+      if(path)Object.assign(p,{mode:'walk',room:r.id,path,spot,seat})
     }
   }
   function move(a,dt){
@@ -1491,7 +1557,9 @@ const Hospital = (() => {
     if(s.patients.some(p=>p.room===r.id&&['treat','consult','enter','exit'].includes(p.mode)))return
     const p=waiting(s,r).find(a=>a.mode==='wait')
     if(!p)return
-    p.seat=null;p.mode='enter';p.path=[...route(s,p,openDoor(r)),...exits(r).reverse(),centre(r)]
+    const path=pathTo(s,p,openDoor(r))
+    if(!path)return requeue(p)
+    p.seat=null;p.mode='enter';p.path=[...path,...exits(r).reverse(),centre(r)]
   }
   function eventStep(s){
     if(!s.event&&!s.offer&&s.t>=s.nextEvent){
@@ -1613,22 +1681,31 @@ const Hospital = (() => {
     delete r.invite
   }
   function chooseRoom(s,p){
-    if(s.study&&specialty(p.target)){
-      const booked=byId(s,p.clinic)
-      if(booked?.type===p.target&&worker(s,booked))return booked
-      const alternate=nextPost(s,p.target)
-      if(alternate)refer(s,p,alternate)
-      return alternate
-    }
     const scan=s.study&&['ct','mri'].includes(p.target)
     const candidates=s.rooms.filter(r=>(scan?['ct','mri'].includes(r.type):r.type===p.target)&&worker(s,r))
     if(s.study){
-      const load=r=>s.patients.filter(o=>o.room===r.id&&['walk','wait','enter','treat'].includes(o.mode)).length
-      const r=candidates.sort((a,b)=>load(a)-load(b)||lastPost(a,b))[0]
-      if(r){
-        r.lastReferral=++s.study.turn
-        if(scan)p.target=r.type
+      // Keep a booked specialist unless another staffed door saves a queue or a detour.
+      const options=[]
+      for(const r of candidates){
+        const path=pathTo(s,p,openDoor(r))
+        if(!path)continue
+        const load=s.patients.filter(o=>o.room===r.id&&['walk','wait','enter','consult','treat'].includes(o.mode)).length
+        const score=path.length+load*22+(worker(s,r).mode==='depart'?45:0)
+        options.push({r,score})
       }
+      options.sort((a,b)=>a.score-b.score||lastPost(a.r,b.r))
+      if(!options.length)return
+      const booked=options.find(o=>o.r.id===p.clinic)
+      const best=options[0]
+      if(booked&&booked.score<=best.score+18)return booked.r
+      if(specialty(p.target)){
+        refer(s,p,best.r)
+        return best.r
+      }
+      // Prefer the less recently used counter among comparable routes.
+      const {r}=options.filter(o=>o.score<=best.score+10).sort((a,b)=>lastPost(a.r,b.r))[0]
+      r.lastReferral=++s.study.turn
+      if(scan)p.target=r.type
       return r
     }
     const score=r=>waiting(s,r).length*12+distance(p,openDoor(r))+(s.patients.some(o=>o.mode==='treat'&&o.room===r.id)?6:0)
@@ -1777,7 +1854,7 @@ const Hospital = (() => {
       return [title,Math.floor(value),goal]
     })
   }
-  return {locations,sites,total,closeListing,buySite,trialDays,decide,critical,indemnity,roomNumber,
+  return {turn,arrow,roomPoint,wallSide,mirror,rotateRoom,pathTo,previewRoute,locations,sites,total,closeListing,buySite,trialDays,decide,critical,indemnity,roomNumber,
     seats,auditScore,projects,research,researchRate,fees,rate,fee,baseFee,reputationBonus,arrivalDelay,adjustPrice,payroll,wage,specialty,setup,threshold,footprint,catchFish,create,rebuild,tick,day,rooms,roles,diseases,items,door,entry,openDoor,inside,worker,waiting,progress,byId,build,check,hire,dismiss,demolish,refund,respond,price,pay,log,clamp}
 })()
 if(typeof module!=='undefined')module.exports=Hospital
@@ -2431,9 +2508,9 @@ const Art = (() => {
       if(n!==1)for(const x of [4,10])rect(x,n===0?9:8,1,1,ink)
     })
   }
-  function scan(type,frame){
-    return sprite('scan'+type+frame,96,77,()=>{
-      c.translate(48,57)
+  function scan(type,frame,rev=false){
+    return sprite('scan'+type+frame+rev,96,77,()=>{
+      c.translate(48,57);if(rev)c.scale(-1,1)
       const slide=Math.round(Math.sin(Math.PI*frame/32)*16)
       c.save()
       c.beginPath();c.rect(-44,-41,52,55);c.clip()
@@ -2753,7 +2830,7 @@ function World(canvas,overlay,mini,initial){
         let x=r.x+u-.5,y=r.y+v-.5
         if(outer&&side===0&&(i===8||i===9))continue
         if(outer&&state.rooms.some(q=>q.type!=='desk'&&H.inside({x:Math.floor(x+.5)-(side===1?1:0),y:Math.floor(y+.5)-(side===0?1:0)},q)))continue
-        let part=side===r.dir&&i===2?'gap':''
+        let part=!outer&&side===H.wallSide(r)&&i===2?'gap':''
         if(!low&&!part){
           if(i%4===1||i%4===3)part='window'
           else if(i%4===2)part=rev?'poster':type==='gp'?'chart':'clock'
@@ -2785,7 +2862,11 @@ function World(canvas,overlay,mini,initial){
     for(const r of s.rooms){
       if(r.type==='desk'){prop('reception',r.x,r.y+.3,false,r.id);scenery.at(-1).thing=r;continue}
       walls(r)
-      for(const [t,x,y,rev] of mapProps[r.type])prop(t,r.x+x,r.y+y,rev,r.id)
+      for(const [t,x,y,rev] of mapProps[r.type]){
+        const pos=H.roomPoint(r,x,y)
+        prop(t,pos.x,pos.y,!!rev!==H.mirror(r),r.id)
+        scenery.at(-1).thing=r
+      }
     }
     for(const f of s.items){
       const b=f.type==='bench'
@@ -2854,6 +2935,21 @@ function World(canvas,overlay,mini,initial){
     ui.fillStyle='#fffbe1';ui.fillRect(x-w/2+2,y-8,w-4,17)
     ui.fillStyle=color;ui.fillText(text,x,y+1)
   }
+  function showPath(path){
+    ctx.save()
+    ctx.strokeStyle='#fffcd3'
+    ctx.lineWidth=4
+    ctx.lineJoin='round'
+    ctx.beginPath()
+    for(const pos of path)ctx.lineTo(...project(pos.x,pos.y))
+    ctx.stroke()
+    ctx.lineWidth=2
+    ctx.strokeStyle='#007970'
+    ctx.setLineDash([5,3])
+    ctx.lineDashOffset=-performance.now()/80
+    ctx.stroke()
+    ctx.restore()
+  }
   function draw(s,hover,preview,showLabels=true){
     const now=performance.now()
     ctx.setTransform(1,0,0,1,originX,originY)
@@ -2879,7 +2975,8 @@ function World(canvas,overlay,mini,initial){
       if(p.mode==='work'&&p.role!=='desk')y+=Math.sin(s.t*1.9+p.id)*.045
       if(service&&['ct','mri'].includes(p.target)){
         const r=H.byId(s,p.room)
-        add(chars,A.scan(p.target,Math.floor(percent*32)),r.x+2.9,r.y+1.35,48,57,1)
+        const pos=H.roomPoint(r,2.9,1.35)
+        add(chars,A.scan(p.target,Math.floor(percent*32),H.mirror(r)),pos.x,pos.y,48,57,1)
       }else if(p.card){
         const patient=WardShow.actor(p,phase,seated?false:!!p.back,seated?!p.seat.rev:!!p.flip,action,!!seated,now)
         const rise=p.died?Math.max(0,4.5-p.time)*10:0
@@ -2934,6 +3031,7 @@ function World(canvas,overlay,mini,initial){
       }else if(p.role==='audit')notes.push([cx,cy-40*scale,'卫生局巡查','#234da6'])
       else if(p.mode==='rest')notes.push([cx,cy-37*scale,'Zz'])
     }
+    if(!preview&&hover?.card&&hover.path.length)showPath([hover,...hover.path])
     if(hover&&!preview){
       if(hover.type){
         const {x,y,w,h}=H.footprint(hover)
@@ -3009,6 +3107,19 @@ function World(canvas,overlay,mini,initial){
       for(let i=0;i<w;i++)for(let j=0;j<h;j++)diamond(x+i,y+j,1,1,col+'66',col)
       diamond(x,y,w,h,'#0000',col,2)
       if(b.type==='bench')for(const seat of H.seats(b))diamond(seat.spot.x,seat.spot.y,1,1,'#fadc5866','#edb938')
+      if(H.rooms[b.type]&&b.type!=='desk'){
+        if(!why)showPath(H.previewRoute(s,b))
+        const props=[]
+        for(const [t,dx,dy,rev] of mapProps[b.type]){
+          const pos=H.roomPoint(b,dx,dy)
+          add(props,A.furniture(t,!!rev!==H.mirror(b)),pos.x,pos.y,74,83)
+        }
+        ctx.globalAlpha=why ? .32 : .74
+        for(const o of props.sort((a,b)=>a.z-b.z))blit(o)
+        ctx.globalAlpha=1
+        const outside=H.openDoor(b)
+        diamond(outside.x,outside.y,1,1,why?'#d73b32aa':'#ffee7f99','#ffe89a',2)
+      }
       if(H.rooms[b.type]){
         const d=b.type==='desk'?H.openDoor(b):H.door(b,2)
         diamond(d.x,d.y,1,1,'#ffdb59','#fdf9dc',2)
@@ -3017,7 +3128,7 @@ function World(canvas,overlay,mini,initial){
       if(b.type==='desk'||H.items[b.type]){
         ctx.drawImage(A.furniture(b.type==='desk'?'reception':b.type,b.rev),u-74,v-83)
       }
-      bubble(...screen(u,v-(w===5?16:42)),why||'点击放置',col)
+      bubble(...screen(u,v-(w===5?76:42)),why||(preview.pinned?(Locale.en?'Confirm placement':'确认放置'):'点击放置'),col)
     }
     drawMini()
   }
@@ -4129,10 +4240,10 @@ const Tutor=(()=>{
     return svg+'</svg>'
   }
   let proposal
-  function plan(k){
+  function plan(k,rotated){
     if(hq.over||!A.expandable(game,k))return
     cancel()
-    const plot=A.plan(game,k),w=A.course(game,k)
+    const plot=rotated||A.plan(game,k),w=A.course(game,k)
     proposal={site:game,plot}
     const [name,cost,role]=H.rooms[k],[profession,hire,wage]=H.roles[role]
     const count=game.rooms.filter(r=>r.type===k).length
@@ -4150,15 +4261,18 @@ const Tutor=(()=>{
         A.passed(game)?'本院已通关，继续接收复习病例。~This hospital is clear. New patients bring review cases.':
         '本周病例均已通过或已派出。复诊或全院通关后才有空余病例。~All cases this week are passed or assigned. Wait for retries or clear the hospital for review.'
     }
+    const invalid=H.check({...game,blocks:game.blocks,cash:Infinity},plot)
     const total=cost+hire
-    let html='<div class="blueprint"><figure>'+floorPlan(plot)+'<figcaption>'+t('绿色为新诊室，黄色为门口~Green room · yellow door')+'</figcaption></figure><div>'+
+    let html='<div class="blueprint"><figure>'+floorPlan(plot)+'<figcaption>'+t('绿色为新诊室，黄色为门口~Green room · yellow door')+'</figcaption>'+
+      b('turnPlan',H.arrow(plot.dir)+t(' 旋转科室 R~ Rotate room R'))+'</figure><div>'+
       '<b>'+(w?'W'+w.number+' · '+t(w.title):Locale.text(name))+'</b>'+info(t(note))+
       row(t('建造~Build')+' · 5 × 5',price(cost))+
       row(t('招聘~Hire')+' · '+Locale.text(profession),price(hire),t('日薪 ~Daily ')+price(wage))+
       row(t('可用资金~Cash'),price(game.cash))+'</div></div>'
+    if(invalid)html+=info('<b class="red">'+Locale.text(invalid)+' · '+t('请旋转门口或手动选址~Rotate the door or place manually')+'</b>')
     if(game.cash<total)html+=info(t('建造并招聘还差 ~Build and hire needs another ')+price(total-game.cash))
-    html+=actions(b('choose:'+k,'手动选址~Place manually'),game.cash>=cost?b('construct:room',t('仅建房 ~Build only ')+price(cost)):'',
-      game.cash>=total?b('construct:team',t('建造并招聘 ~Build & hire ')+price(total),'ok'):'')
+    html+=actions(b('choose:'+k,'手动选址~Place manually'),!invalid&&game.cash>=cost?b('construct:room',t('仅建房 ~Build only ')+price(cost)):'',
+      !invalid&&game.cash>=total?b('construct:team',t('建造并招聘 ~Build & hire ')+price(total),'ok'):'')
     desk(title,'build',html,'plan')
   }
   function construct(hire){
@@ -4589,6 +4703,11 @@ const Tutor=(()=>{
       case 'visit':case 'buySite':case 'passSite':case 'claim':case 'offerSite':case 'switchSlot':return true
       case 'extensions':extensions();break
       case 'plan':plan(arg);break
+      case 'turnPlan':{
+        const plot=proposal?.plot
+        if(plot&&proposal.site===game)plan(plot.type,{...plot,dir:H.turn(plot.dir)})
+        break
+      }
       case 'construct':construct(arg==='team');break
       case 'expand':case 'land':land(arg);break
       case 'east':
@@ -4789,7 +4908,7 @@ function setSpeed(n){
   document.querySelectorAll('.speed button').forEach(b=>b.classList.toggle('active',b.dataset.do==='speed:'+n))
 }
 function close(){
-  Tutor.stopRun()
+  if(school)Tutor.stopRun()
   paused=false;$('shade').hidden=true
   $('sheet').innerHTML=''
   document.querySelectorAll('#dock button').forEach(b=>b.classList.toggle('active',b.dataset.do===tool?.menu))
@@ -4808,7 +4927,7 @@ function face(p){
   return '<img width="24" height="26" alt="心情" src="'+Art.mood(p.mood<35?0:p.mood<66?1:2).toDataURL()+'">'
 }
 function modal(title,kind,content){
-  Tutor.stopRun()
+  if(school)Tutor.stopRun()
   paused=true;drag=null;hover=null
   $('toast').hidden=true
   $('shade').hidden=false
@@ -4836,6 +4955,7 @@ function roomPanel(r){
   }
   let html=info(desk?'登记后，患者会去最近且队伍较短的全科诊室。':def[5])
   if(school)html+=Tutor.courseRow(r)
+  if(!desk)html+=actions(action('turnRoom:'+r.id,H.arrow(r.dir)+(Locale.en?' Rotate room':' 旋转科室')))
   if(r.type!=='lounge'){
     const p=game.patients.find(p=>p.room===r.id&&p.mode==='treat')
     const role=desk?'desk':def[2]
@@ -5048,13 +5168,29 @@ function startTool(type){
   tool={menu:remove?'remove':room?'build':'items',type,dir:2,rev:false}
   close()
   $('tool').innerHTML=remove?'点击要拆除的房间或设施':(H.rooms[type]||H.items[type])[0]+' · '+price((H.rooms[type]||H.items[type])[1])+(type==='desk'?'':action('rotate',room?'转动门口 R':'旋转 R'))
+  if(room&&type!=='desk'){
+    $('tool').classList.add('roomTool')
+    $('tool').innerHTML=roomName(tool)+' · '+price(H.rooms[type][1])+action('rotate','')+
+      action('autoDoor',Locale.en?'Auto door':'自动朝向')+
+      action('placeHere',Locale.en?'Place':'确认放置','ok')
+  }else $('tool').classList.remove('roomTool')
   if(school&&Academy.expandable(game,type))$('tool').innerHTML+=action('plan:'+type,Locale.en?'Auto site':'自动选址','ok')
   $('tool').innerHTML+=action('cancel','取消')
   Locale.render(Locale.nodes($('tool')))
   $('tool').hidden=false;document.body.classList.add('placing')
   if(!remove)notify((H.rooms[type]||H.items[type]).at(-1))
   if(lastPoint)point(lastPoint)
+  refreshTool()
 }
+function refreshTool(){
+  if(!tool||!H.rooms[tool.type]||tool.type==='desk')return
+  const button=$('tool').querySelector('[data-do=rotate]')
+  const title=H.arrow(tool.b?.dir??tool.dir)+(Locale.en?' Rotate R':' 旋转 R')
+  if(button.textContent!==title)button.textContent=title
+  $('tool').querySelector('[data-do=autoDoor]').hidden=!tool.manual
+  $('tool').querySelector('[data-do=placeHere]').hidden=!tool.pinned
+}
+
 function spend(n,why){
   if(game.cash<n){notify('资金不足');return false}
   H.pay(game,-n,why);return true
@@ -5107,11 +5243,26 @@ function act(value){
     case 'choose':startTool(arg);break
     case 'remove':tool?.menu==='remove'?cancel():startTool('remove');break
     case 'cancel':cancel();break
-    case 'rotate':
+    case 'turnRoom':{
+      const r=findRoom(id),why=H.rotateRoom(s,r)
+      if(why)notify(why)
+      else{
+        world.map(s);world.focus(r.x+2,r.y+2);save();cancel();chime('build')
+        notify(Locale.text(roomName(r))+' · '+H.arrow(r.dir))
+      }
+      break
+    }
+    case 'placeHere':
+      if(tool?.pinned)placeBuilding()
+      break
+    case 'autoDoor':case 'rotate':
       if(tool&&tool.type!=='desk'){
-        tool.dir=((tool.b?.dir??tool.dir)+1)%4;tool.rev=!tool.rev
-        if(tool.b)tool.manual={x:tool.b.x,y:tool.b.y}
+        if(H.rooms[tool.type]){
+          tool.manual=key==='rotate'
+          if(tool.manual)tool.dir=H.turn(tool.b?.dir??tool.dir)
+        }else tool.rev=!tool.rev
         if(lastPoint)point(lastPoint)
+        refreshTool()
       }
       break
     case 'confirmSell':{
@@ -5181,34 +5332,44 @@ function point({x,y}){
     return
   }
   $('map').style.cursor='crosshair'
-  const pos=world.tile(x,y),room=tool.type!=='desk'&&H.rooms[tool.type]
+  const pos=tool.pinned||world.tile(x,y),room=tool.type!=='desk'&&H.rooms[tool.type]
   let b={...pos,type:tool.type,rev:tool.rev,dir:tool.dir}
   if(room){
     b.x=H.clamp(pos.x-2,0,game.width-5);b.y=H.clamp(pos.y-2,0,13)
   }
   tool.b=b;tool.why=H.check(game,b)
-  if(tool.manual&&(tool.manual.x!==b.x||tool.manual.y!==b.y))tool.manual=null
   if(room&&!tool.manual&&tool.why==='门口或通道受阻'){
     for(const dir of [2,3,0,1]){
       if(!H.check(game,{...b,dir})){b.dir=dir;tool.why='';break}
     }
   }
+  refreshTool()
   if(pos.x<0||pos.x>=game.width||pos.y<0||pos.y>=18)tool.why='请选择院内空地'
 }
-function selectAt(x,y){
+function placeBuilding(){
+  if(!tool?.b)return
+  const why=tool.why||H.build(game,tool.b)
+  if(why){notify(why);chime('fail');return}
+  const room=H.rooms[tool.type],r=(room?game.rooms:game.items).at(-1)
+  world.map(game,r.id)
+  cancel();save();chime('build')
+  if(school&&room&&Academy.expandable(game,r.type)&&!H.worker(game,r)){show('thing',r.id);return}
+  if(room&&room[2]&&!H.worker(game,r))notify(room[0]+'已建好，请招聘一名'+roleName(room[2]))
+  else notify('已建好'+roomName(r))
+}
+function selectAt(x,y,touch=false){
+  if(tool&&H.rooms[tool.type]&&tool.type!=='desk')tool.pinned=touch?world.tile(x,y):null
   point({x,y})
   if(!tool&&game.fish&&hover===game.fish){
     H.catchFish(game);chime('ok');notify('摸鱼时间！全员精力 +30，15 秒内接诊速度翻倍');return
   }
   if(tool&&tool.menu!=='remove'){
-    const why=tool.why||H.build(game,tool.b)
-    if(why){notify(why);chime('fail');return}
-    const room=H.rooms[tool.type],r=(room?game.rooms:game.items).at(-1)
-    world.map(game,r.id)
-    cancel();save();chime('build')
-    if(school&&room&&Academy.expandable(game,r.type)&&!H.worker(game,r)){show('thing',r.id);return}
-    if(room&&room[2]&&!H.worker(game,r))notify(room[0]+'已建好，请招聘一名'+roleName(room[2]))
-    else notify('已建好'+roomName(r))
+    if(touch&&H.rooms[tool.type]&&tool.type!=='desk'){
+      $('toast').hidden=true
+      refreshTool()
+      return
+    }
+    placeBuilding()
     return
   }
   let a=hover
@@ -5239,14 +5400,15 @@ mapEl.onpointermove=e=>{
   }else point({x,y})
 }
 mapEl.onpointerup=e=>{
-  if(drag&&!drag.moved)selectAt(e.clientX,e.clientY)
+  if(drag&&!drag.moved)selectAt(e.clientX,e.clientY,e.pointerType==='touch')
   drag=null
 }
 mapEl.onpointercancel=()=>drag=null
-mapEl.onpointerleave=()=>{hover=null;if(tool)tool.b=null}
+mapEl.onpointerleave=()=>{hover=null;if(tool&&!H.rooms[tool.type])tool.b=null}
 mapEl.onwheel=e=>{e.preventDefault();world.magnify(Math.exp(-H.clamp(e.deltaY,-130,130)*.002),e.clientX,e.clientY);point({x:e.clientX,y:e.clientY})}
 window.onkeydown=e=>{
   if(e.key==='Escape'){if(paused&&!game.over)close();else cancel();return}
+  if(paused&&e.code==='KeyR'&&!e.metaKey&&!e.ctrlKey&&$('sheet').querySelector('[data-do="turnPlan"]')){act('turnPlan');return}
   if(paused||e.metaKey||e.ctrlKey||e.altKey)return
   if(e.code==='Space'){e.preventDefault();if(!e.repeat)setSpeed(speed?0:lastSpeed)}
   if('123'.includes(e.key))setSpeed([1,2,4][+e.key-1])

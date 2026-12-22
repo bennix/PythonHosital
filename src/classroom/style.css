@@ -177,3 +177,9 @@
 
 #terminal button{color:var(--ink)}
 .consultation :is(.repair input,textarea):disabled{opacity:1;-webkit-text-fill-color:#c7dddb}
+
+.blueprint figure .action{margin-top:9px;color:var(--ink)}
+#tool.roomTool{flex-wrap:wrap;width:max-content;justify-content:center;gap:7px}
+#tool.roomTool .action{padding:6px 9px 8px}
+#tool.roomTool [data-do=rotate]{background:#ffdc73}
+@media(max-width:620px){#tool.roomTool{bottom:154px}#tool.roomTool .action{padding-inline:7px}}

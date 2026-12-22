@@ -123,7 +123,7 @@ function setSpeed(n){
   document.querySelectorAll('.speed button').forEach(b=>b.classList.toggle('active',b.dataset.do==='speed:'+n))
 }
 function close(){
-  Tutor.stopRun()
+  if(school)Tutor.stopRun()
   paused=false;$('shade').hidden=true
   $('sheet').innerHTML=''
   document.querySelectorAll('#dock button').forEach(b=>b.classList.toggle('active',b.dataset.do===tool?.menu))
@@ -142,7 +142,7 @@ function face(p){
   return '<img width="24" height="26" alt="心情" src="'+Art.mood(p.mood<35?0:p.mood<66?1:2).toDataURL()+'">'
 }
 function modal(title,kind,content){
-  Tutor.stopRun()
+  if(school)Tutor.stopRun()
   paused=true;drag=null;hover=null
   $('toast').hidden=true
   $('shade').hidden=false
@@ -170,6 +170,7 @@ function roomPanel(r){
   }
   let html=info(desk?'登记后，患者会去最近且队伍较短的全科诊室。':def[5])
   if(school)html+=Tutor.courseRow(r)
+  if(!desk)html+=actions(action('turnRoom:'+r.id,H.arrow(r.dir)+(Locale.en?' Rotate room':' 旋转科室')))
   if(r.type!=='lounge'){
     const p=game.patients.find(p=>p.room===r.id&&p.mode==='treat')
     const role=desk?'desk':def[2]
@@ -382,13 +383,29 @@ function startTool(type){
   tool={menu:remove?'remove':room?'build':'items',type,dir:2,rev:false}
   close()
   $('tool').innerHTML=remove?'点击要拆除的房间或设施':(H.rooms[type]||H.items[type])[0]+' · '+price((H.rooms[type]||H.items[type])[1])+(type==='desk'?'':action('rotate',room?'转动门口 R':'旋转 R'))
+  if(room&&type!=='desk'){
+    $('tool').classList.add('roomTool')
+    $('tool').innerHTML=roomName(tool)+' · '+price(H.rooms[type][1])+action('rotate','')+
+      action('autoDoor',Locale.en?'Auto door':'自动朝向')+
+      action('placeHere',Locale.en?'Place':'确认放置','ok')
+  }else $('tool').classList.remove('roomTool')
   if(school&&Academy.expandable(game,type))$('tool').innerHTML+=action('plan:'+type,Locale.en?'Auto site':'自动选址','ok')
   $('tool').innerHTML+=action('cancel','取消')
   Locale.render(Locale.nodes($('tool')))
   $('tool').hidden=false;document.body.classList.add('placing')
   if(!remove)notify((H.rooms[type]||H.items[type]).at(-1))
   if(lastPoint)point(lastPoint)
+  refreshTool()
 }
+function refreshTool(){
+  if(!tool||!H.rooms[tool.type]||tool.type==='desk')return
+  const button=$('tool').querySelector('[data-do=rotate]')
+  const title=H.arrow(tool.b?.dir??tool.dir)+(Locale.en?' Rotate R':' 旋转 R')
+  if(button.textContent!==title)button.textContent=title
+  $('tool').querySelector('[data-do=autoDoor]').hidden=!tool.manual
+  $('tool').querySelector('[data-do=placeHere]').hidden=!tool.pinned
+}
+
 function spend(n,why){
   if(game.cash<n){notify('资金不足');return false}
   H.pay(game,-n,why);return true
@@ -441,11 +458,26 @@ function act(value){
     case 'choose':startTool(arg);break
     case 'remove':tool?.menu==='remove'?cancel():startTool('remove');break
     case 'cancel':cancel();break
-    case 'rotate':
+    case 'turnRoom':{
+      const r=findRoom(id),why=H.rotateRoom(s,r)
+      if(why)notify(why)
+      else{
+        world.map(s);world.focus(r.x+2,r.y+2);save();cancel();chime('build')
+        notify(Locale.text(roomName(r))+' · '+H.arrow(r.dir))
+      }
+      break
+    }
+    case 'placeHere':
+      if(tool?.pinned)placeBuilding()
+      break
+    case 'autoDoor':case 'rotate':
       if(tool&&tool.type!=='desk'){
-        tool.dir=((tool.b?.dir??tool.dir)+1)%4;tool.rev=!tool.rev
-        if(tool.b)tool.manual={x:tool.b.x,y:tool.b.y}
+        if(H.rooms[tool.type]){
+          tool.manual=key==='rotate'
+          if(tool.manual)tool.dir=H.turn(tool.b?.dir??tool.dir)
+        }else tool.rev=!tool.rev
         if(lastPoint)point(lastPoint)
+        refreshTool()
       }
       break
     case 'confirmSell':{
@@ -515,34 +547,44 @@ function point({x,y}){
     return
   }
   $('map').style.cursor='crosshair'
-  const pos=world.tile(x,y),room=tool.type!=='desk'&&H.rooms[tool.type]
+  const pos=tool.pinned||world.tile(x,y),room=tool.type!=='desk'&&H.rooms[tool.type]
   let b={...pos,type:tool.type,rev:tool.rev,dir:tool.dir}
   if(room){
     b.x=H.clamp(pos.x-2,0,game.width-5);b.y=H.clamp(pos.y-2,0,13)
   }
   tool.b=b;tool.why=H.check(game,b)
-  if(tool.manual&&(tool.manual.x!==b.x||tool.manual.y!==b.y))tool.manual=null
   if(room&&!tool.manual&&tool.why==='门口或通道受阻'){
     for(const dir of [2,3,0,1]){
       if(!H.check(game,{...b,dir})){b.dir=dir;tool.why='';break}
     }
   }
+  refreshTool()
   if(pos.x<0||pos.x>=game.width||pos.y<0||pos.y>=18)tool.why='请选择院内空地'
 }
-function selectAt(x,y){
+function placeBuilding(){
+  if(!tool?.b)return
+  const why=tool.why||H.build(game,tool.b)
+  if(why){notify(why);chime('fail');return}
+  const room=H.rooms[tool.type],r=(room?game.rooms:game.items).at(-1)
+  world.map(game,r.id)
+  cancel();save();chime('build')
+  if(school&&room&&Academy.expandable(game,r.type)&&!H.worker(game,r)){show('thing',r.id);return}
+  if(room&&room[2]&&!H.worker(game,r))notify(room[0]+'已建好，请招聘一名'+roleName(room[2]))
+  else notify('已建好'+roomName(r))
+}
+function selectAt(x,y,touch=false){
+  if(tool&&H.rooms[tool.type]&&tool.type!=='desk')tool.pinned=touch?world.tile(x,y):null
   point({x,y})
   if(!tool&&game.fish&&hover===game.fish){
     H.catchFish(game);chime('ok');notify('摸鱼时间！全员精力 +30，15 秒内接诊速度翻倍');return
   }
   if(tool&&tool.menu!=='remove'){
-    const why=tool.why||H.build(game,tool.b)
-    if(why){notify(why);chime('fail');return}
-    const room=H.rooms[tool.type],r=(room?game.rooms:game.items).at(-1)
-    world.map(game,r.id)
-    cancel();save();chime('build')
-    if(school&&room&&Academy.expandable(game,r.type)&&!H.worker(game,r)){show('thing',r.id);return}
-    if(room&&room[2]&&!H.worker(game,r))notify(room[0]+'已建好，请招聘一名'+roleName(room[2]))
-    else notify('已建好'+roomName(r))
+    if(touch&&H.rooms[tool.type]&&tool.type!=='desk'){
+      $('toast').hidden=true
+      refreshTool()
+      return
+    }
+    placeBuilding()
     return
   }
   let a=hover
@@ -573,14 +615,15 @@ mapEl.onpointermove=e=>{
   }else point({x,y})
 }
 mapEl.onpointerup=e=>{
-  if(drag&&!drag.moved)selectAt(e.clientX,e.clientY)
+  if(drag&&!drag.moved)selectAt(e.clientX,e.clientY,e.pointerType==='touch')
   drag=null
 }
 mapEl.onpointercancel=()=>drag=null
-mapEl.onpointerleave=()=>{hover=null;if(tool)tool.b=null}
+mapEl.onpointerleave=()=>{hover=null;if(tool&&!H.rooms[tool.type])tool.b=null}
 mapEl.onwheel=e=>{e.preventDefault();world.magnify(Math.exp(-H.clamp(e.deltaY,-130,130)*.002),e.clientX,e.clientY);point({x:e.clientX,y:e.clientY})}
 window.onkeydown=e=>{
   if(e.key==='Escape'){if(paused&&!game.over)close();else cancel();return}
+  if(paused&&e.code==='KeyR'&&!e.metaKey&&!e.ctrlKey&&$('sheet').querySelector('[data-do="turnPlan"]')){act('turnPlan');return}
   if(paused||e.metaKey||e.ctrlKey||e.altKey)return
   if(e.code==='Space'){e.preventDefault();if(!e.repeat)setSpeed(speed?0:lastSpeed)}
   if('123'.includes(e.key))setSpeed([1,2,4][+e.key-1])

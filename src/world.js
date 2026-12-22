@@ -65,7 +65,7 @@ function World(canvas,overlay,mini,initial){
         let x=r.x+u-.5,y=r.y+v-.5
         if(outer&&side===0&&(i===8||i===9))continue
         if(outer&&state.rooms.some(q=>q.type!=='desk'&&H.inside({x:Math.floor(x+.5)-(side===1?1:0),y:Math.floor(y+.5)-(side===0?1:0)},q)))continue
-        let part=side===r.dir&&i===2?'gap':''
+        let part=!outer&&side===H.wallSide(r)&&i===2?'gap':''
         if(!low&&!part){
           if(i%4===1||i%4===3)part='window'
           else if(i%4===2)part=rev?'poster':type==='gp'?'chart':'clock'
@@ -97,7 +97,11 @@ function World(canvas,overlay,mini,initial){
     for(const r of s.rooms){
       if(r.type==='desk'){prop('reception',r.x,r.y+.3,false,r.id);scenery.at(-1).thing=r;continue}
       walls(r)
-      for(const [t,x,y,rev] of mapProps[r.type])prop(t,r.x+x,r.y+y,rev,r.id)
+      for(const [t,x,y,rev] of mapProps[r.type]){
+        const pos=H.roomPoint(r,x,y)
+        prop(t,pos.x,pos.y,!!rev!==H.mirror(r),r.id)
+        scenery.at(-1).thing=r
+      }
     }
     for(const f of s.items){
       const b=f.type==='bench'
@@ -166,6 +170,21 @@ function World(canvas,overlay,mini,initial){
     ui.fillStyle='#fffbe1';ui.fillRect(x-w/2+2,y-8,w-4,17)
     ui.fillStyle=color;ui.fillText(text,x,y+1)
   }
+  function showPath(path){
+    ctx.save()
+    ctx.strokeStyle='#fffcd3'
+    ctx.lineWidth=4
+    ctx.lineJoin='round'
+    ctx.beginPath()
+    for(const pos of path)ctx.lineTo(...project(pos.x,pos.y))
+    ctx.stroke()
+    ctx.lineWidth=2
+    ctx.strokeStyle='#007970'
+    ctx.setLineDash([5,3])
+    ctx.lineDashOffset=-performance.now()/80
+    ctx.stroke()
+    ctx.restore()
+  }
   function draw(s,hover,preview,showLabels=true){
     const now=performance.now()
     ctx.setTransform(1,0,0,1,originX,originY)
@@ -191,7 +210,8 @@ function World(canvas,overlay,mini,initial){
       if(p.mode==='work'&&p.role!=='desk')y+=Math.sin(s.t*1.9+p.id)*.045
       if(service&&['ct','mri'].includes(p.target)){
         const r=H.byId(s,p.room)
-        add(chars,A.scan(p.target,Math.floor(percent*32)),r.x+2.9,r.y+1.35,48,57,1)
+        const pos=H.roomPoint(r,2.9,1.35)
+        add(chars,A.scan(p.target,Math.floor(percent*32),H.mirror(r)),pos.x,pos.y,48,57,1)
       }else if(p.card){
         const patient=WardShow.actor(p,phase,seated?false:!!p.back,seated?!p.seat.rev:!!p.flip,action,!!seated,now)
         const rise=p.died?Math.max(0,4.5-p.time)*10:0
@@ -246,6 +266,7 @@ function World(canvas,overlay,mini,initial){
       }else if(p.role==='audit')notes.push([cx,cy-40*scale,'卫生局巡查','#234da6'])
       else if(p.mode==='rest')notes.push([cx,cy-37*scale,'Zz'])
     }
+    if(!preview&&hover?.card&&hover.path.length)showPath([hover,...hover.path])
     if(hover&&!preview){
       if(hover.type){
         const {x,y,w,h}=H.footprint(hover)
@@ -321,6 +342,19 @@ function World(canvas,overlay,mini,initial){
       for(let i=0;i<w;i++)for(let j=0;j<h;j++)diamond(x+i,y+j,1,1,col+'66',col)
       diamond(x,y,w,h,'#0000',col,2)
       if(b.type==='bench')for(const seat of H.seats(b))diamond(seat.spot.x,seat.spot.y,1,1,'#fadc5866','#edb938')
+      if(H.rooms[b.type]&&b.type!=='desk'){
+        if(!why)showPath(H.previewRoute(s,b))
+        const props=[]
+        for(const [t,dx,dy,rev] of mapProps[b.type]){
+          const pos=H.roomPoint(b,dx,dy)
+          add(props,A.furniture(t,!!rev!==H.mirror(b)),pos.x,pos.y,74,83)
+        }
+        ctx.globalAlpha=why ? .32 : .74
+        for(const o of props.sort((a,b)=>a.z-b.z))blit(o)
+        ctx.globalAlpha=1
+        const outside=H.openDoor(b)
+        diamond(outside.x,outside.y,1,1,why?'#d73b32aa':'#ffee7f99','#ffe89a',2)
+      }
       if(H.rooms[b.type]){
         const d=b.type==='desk'?H.openDoor(b):H.door(b,2)
         diamond(d.x,d.y,1,1,'#ffdb59','#fdf9dc',2)
@@ -329,7 +363,7 @@ function World(canvas,overlay,mini,initial){
       if(b.type==='desk'||H.items[b.type]){
         ctx.drawImage(A.furniture(b.type==='desk'?'reception':b.type,b.rev),u-74,v-83)
       }
-      bubble(...screen(u,v-(w===5?16:42)),why||'点击放置',col)
+      bubble(...screen(u,v-(w===5?76:42)),why||(preview.pinned?(Locale.en?'Confirm placement':'确认放置'):'点击放置'),col)
     }
     drawMini()
   }

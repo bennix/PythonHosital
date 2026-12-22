@@ -126,7 +126,19 @@ const Hospital = (() => {
     log(hq,locations[id].name+'地块限时挂牌，可在院区面板购买。')
   }
   const directions=[[0,1],[1,0],[-1,0],[0,-1]]
-  const door=(r,step=3)=>({x:r.x+2+directions[r.dir][0]*step,y:r.y+2+directions[r.dir][1]*step})
+  // Preserve saved direction IDs. Local +y is the front of every room.
+  const turn=dir=>[2,0,3,1][dir]
+  const arrow=dir=>['↙','↘','↖','↗'][dir]
+  function roomPoint(r,x,y){
+    const [dx,dy]=directions[r.dir]
+    return {x:r.x+2+dy*(x-2)+dx*(y-2),y:r.y+2-dx*(x-2)+dy*(y-2)}
+  }
+  const door=(r,step=3)=>roomPoint(r,2,2+step)
+  const mirror=r=>directions[r.dir][0]!==0
+  function wallSide(r){
+    const [dx,dy]=directions[r.dir]
+    return dy>0?0:dx>0?1:dy<0?2:3
+  }
   const inside=(p,r)=>p.x>=r.x&&p.y>=r.y&&p.x<r.x+5&&p.y<r.y+5
   const entry={x:8,y:17},exit={x:9,y:17}
   const threshold=17.5
@@ -188,14 +200,12 @@ const Hospital = (() => {
   const worker=(s,r)=>s.staff.find(a=>a.job===r.id)
   const waiting=(s,r)=>s.patients.filter(p=>p.room===r.id&&['walk','wait'].includes(p.mode))
   const openDoor=r=>r.type==='desk'?{x:r.x,y:r.y+1}:door(r)
-  const centre=r=>r.type==='desk'?openDoor(r):{
-    x:r.x+(r.type==='ward'?2.4:r.type==='audio'?2.1:2.95),
-    y:r.y+(r.type==='ward'?3.1:2.55)
-  }
+  const centre=r=>r.type==='desk'?openDoor(r):roomPoint(r,
+    r.type==='ward'?2.4:r.type==='audio'?2.1:2.95,r.type==='ward'?3.1:2.55)
   function station(r){
     if(r.type==='desk')return {x:r.x-.08,y:r.y-.24}
     const [x,y]=({lab:[1.25,1.72],bubble:[1.1,2.75],ward:[1.15,3.2],gp:[1.1,1.87],drug:[1.15,2.06],thaw:[1,2],audio:[1.15,2.65]})[r.type]||[1.35,2.5]
-    return {x:r.x+x,y:r.y+y}
+    return roomPoint(r,x,y)
   }
   const exits=r=>r.type==='desk'?[]:[door(r,2),openDoor(r)]
   const hasLounge=s=>s.rooms.some(r=>r.type==='lounge')
@@ -226,6 +236,22 @@ const Hospital = (() => {
     s.nextRadio??=s.t+5;s.radioIndex??=0
     s.auditBaseline??={cured:s.cured,lost:s.lost}
     for(const p of s.patients)p.mood??=80
+    // Old saves used the same interior for every door. Keep in-flight visits intact.
+    if(!s.oriented){
+      for(const a of s.staff){
+        const r=byId(s,a.job)
+        if(!r||r.type==='desk')continue
+        if(a.mode==='work')Object.assign(a,station(r))
+        if(a.mode==='arrive'&&a.path.length)a.path[a.path.length-1]=station(r)
+      }
+      for(const p of s.patients){
+        const r=byId(s,p.room)
+        if(!r||r.type==='desk')continue
+        if(['consult','treat'].includes(p.mode))Object.assign(p,centre(r))
+        if(p.mode==='enter'&&p.path.length)p.path[p.path.length-1]=centre(r)
+      }
+      s.oriented=true
+    }
     Object.defineProperty(s,'blocks',{value:grid(s),writable:true,enumerable:false,configurable:true})
     return s
   }
@@ -242,14 +268,26 @@ const Hospital = (() => {
     }
     return prev
   }
-  function route(s,from,to){
-    if(from.y>entry.y)return [entry,...route(s,entry,to)]
-    const start=at(from),prev=reach(s,start,s.blocks,to)
-    if(!prev.has(key(to)))return []
+  // null means unreachable. An empty path means the walker is already there.
+  function pathTo(s,from,to,blocks=s.blocks){
+    if(!pass(s,to,blocks))return null
+    if(from.y>entry.y){
+      const rest=pathTo(s,entry,to,blocks)
+      return rest&&[entry,...rest]
+    }
+    const start=at(from),prev=reach(s,start,blocks,to)
+    if(!prev.has(key(to)))return null
     let path=[]
     for(let n=to;key(n)!==key(start);n=prev.get(key(n)))path.push(n)
     if(distance(from,start)>.02)path.push(start)
     return path.reverse()
+  }
+  const route=(s,from,to)=>pathTo(s,from,to)||[]
+  function previewRoute(s,b){
+    const from=s.rooms.find(r=>r.type===(specialty(b.type)?'gp':'desk'))
+    const start=from?openDoor(from):entry
+    const path=pathTo(s,start,openDoor(b),grid(s,b))
+    return path?[start,...path,door(b,2)]:[]
   }
   function footprint(b){
     if(b.type==='desk')return {x:b.x-1,y:b.y,w:3,h:1}
@@ -288,7 +326,7 @@ const Hospital = (() => {
       if(p.mode==='shop'){
         const machine=s.items.find(m=>m.id===p.shop),spot=p.path.at(-1)||at(p)
         if(machine&&pass(s,spot)){
-          if(p.path.some(tile=>!pass(s,tile)))p.path=route(s,p,spot)
+          p.path=route(s,p,spot)
         }else{
           Object.assign(p,{mode:'seek',path:[],shop:null})
           if(machine)shop(s,p,machine.type)
@@ -296,13 +334,34 @@ const Hospital = (() => {
       }
       if(p.mode==='wait'||p.mode==='walk'){
         if(!byId(s,p.room)||!pass(s,p.spot)||p.seat&&!s.items.some(m=>m.id===p.seat.id))requeue(p)
-        else if(p.mode==='walk'&&p.path.some(tile=>tile.y<18&&!pass(s,tile)))p.path=route(s,p,p.spot)
+        else if(p.mode==='walk'){
+          const path=pathTo(s,p,p.spot)
+          if(path)p.path=path
+          else requeue(p)
+        }
       }
       if(p.mode==='enter'&&pass(s,at(p))){const r=byId(s,p.room);p.path=[...route(s,p,openDoor(r)),...exits(r).reverse(),centre(r)]}
       if(p.mode==='leave'&&p.y<=17)p.path=[...route(s,p,exit),{x:exit.x,y:20}]
     }
     for(const a of s.staff)if(a.mode==='arrive'&&pass(s,at(a)))send(s,a,byId(s,a.job))
     assign(s)
+  }
+  function rotateRoom(s,r){
+    if(!r||r.type==='desk'||!s.rooms.includes(r))return '岗位不可用'
+    if(s.patients.some(p=>p.room===r.id&&['enter','consult','treat','exit'].includes(p.mode)))return '诊疗中，请等患者出门'
+    const a=worker(s,r)
+    if(a&&a.mode!=='work')return '员工正在进出'
+    let dir=r.dir
+    for(let n=0;n<3;n++){
+      dir=turn(dir)
+      if(!pathTo(s,entry,openDoor({...r,dir})))continue
+      r.dir=dir
+      if(a)Object.assign(a,station(r))
+      for(const p of waiting(s,r))requeue(p)
+      changeMap(s)
+      return ''
+    }
+    return '门口或通道受阻'
   }
   function build(s,b){
     const why=check(s,b)
@@ -429,7 +488,8 @@ const Hospital = (() => {
           spot={x:k%64,y:Math.floor(k/64)};break
         }
       }
-      Object.assign(p,{mode:'walk',room:r.id,path:route(s,p,spot),spot,seat})
+      const path=pathTo(s,p,spot)
+      if(path)Object.assign(p,{mode:'walk',room:r.id,path,spot,seat})
     }
   }
   function move(a,dt){
@@ -497,7 +557,9 @@ const Hospital = (() => {
     if(s.patients.some(p=>p.room===r.id&&['treat','consult','enter','exit'].includes(p.mode)))return
     const p=waiting(s,r).find(a=>a.mode==='wait')
     if(!p)return
-    p.seat=null;p.mode='enter';p.path=[...route(s,p,openDoor(r)),...exits(r).reverse(),centre(r)]
+    const path=pathTo(s,p,openDoor(r))
+    if(!path)return requeue(p)
+    p.seat=null;p.mode='enter';p.path=[...path,...exits(r).reverse(),centre(r)]
   }
   function eventStep(s){
     if(!s.event&&!s.offer&&s.t>=s.nextEvent){
@@ -619,22 +681,31 @@ const Hospital = (() => {
     delete r.invite
   }
   function chooseRoom(s,p){
-    if(s.study&&specialty(p.target)){
-      const booked=byId(s,p.clinic)
-      if(booked?.type===p.target&&worker(s,booked))return booked
-      const alternate=nextPost(s,p.target)
-      if(alternate)refer(s,p,alternate)
-      return alternate
-    }
     const scan=s.study&&['ct','mri'].includes(p.target)
     const candidates=s.rooms.filter(r=>(scan?['ct','mri'].includes(r.type):r.type===p.target)&&worker(s,r))
     if(s.study){
-      const load=r=>s.patients.filter(o=>o.room===r.id&&['walk','wait','enter','treat'].includes(o.mode)).length
-      const r=candidates.sort((a,b)=>load(a)-load(b)||lastPost(a,b))[0]
-      if(r){
-        r.lastReferral=++s.study.turn
-        if(scan)p.target=r.type
+      // Keep a booked specialist unless another staffed door saves a queue or a detour.
+      const options=[]
+      for(const r of candidates){
+        const path=pathTo(s,p,openDoor(r))
+        if(!path)continue
+        const load=s.patients.filter(o=>o.room===r.id&&['walk','wait','enter','consult','treat'].includes(o.mode)).length
+        const score=path.length+load*22+(worker(s,r).mode==='depart'?45:0)
+        options.push({r,score})
       }
+      options.sort((a,b)=>a.score-b.score||lastPost(a.r,b.r))
+      if(!options.length)return
+      const booked=options.find(o=>o.r.id===p.clinic)
+      const best=options[0]
+      if(booked&&booked.score<=best.score+18)return booked.r
+      if(specialty(p.target)){
+        refer(s,p,best.r)
+        return best.r
+      }
+      // Prefer the less recently used counter among comparable routes.
+      const {r}=options.filter(o=>o.score<=best.score+10).sort((a,b)=>lastPost(a.r,b.r))[0]
+      r.lastReferral=++s.study.turn
+      if(scan)p.target=r.type
       return r
     }
     const score=r=>waiting(s,r).length*12+distance(p,openDoor(r))+(s.patients.some(o=>o.mode==='treat'&&o.room===r.id)?6:0)
@@ -783,7 +854,7 @@ const Hospital = (() => {
       return [title,Math.floor(value),goal]
     })
   }
-  return {locations,sites,total,closeListing,buySite,trialDays,decide,critical,indemnity,roomNumber,
+  return {turn,arrow,roomPoint,wallSide,mirror,rotateRoom,pathTo,previewRoute,locations,sites,total,closeListing,buySite,trialDays,decide,critical,indemnity,roomNumber,
     seats,auditScore,projects,research,researchRate,fees,rate,fee,baseFee,reputationBonus,arrivalDelay,adjustPrice,payroll,wage,specialty,setup,threshold,footprint,catchFish,create,rebuild,tick,day,rooms,roles,diseases,items,door,entry,openDoor,inside,worker,waiting,progress,byId,build,check,hire,dismiss,demolish,refund,respond,price,pay,log,clamp}
 })()
 if(typeof module!=='undefined')module.exports=Hospital
