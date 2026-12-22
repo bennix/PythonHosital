@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#b2e6fa">
+<meta name="description" content="在浏览器里经营摸鱼医院。建诊室、请医生、用 Python 治好 300 种怪病。">
+<title>摸鱼医院 · Python 会诊版</title>
+<link rel="icon" href="art/logo.png">
+<link rel="stylesheet" href="site.css">
+<script src="boot.js"></script>
+<script defer src="site.js"></script>
+</head>
+<body>
+<div id="landing">
+<header>
+  <nav class="wrap">
+    <a class="brand" href="./"><img src="art/logo.png" alt=""><span data-en="Moyu Hospital">摸鱼医院</span></a>
+    <a href="#guide" class="guideLink" data-en="How to play">玩法介绍</a>
+    <button class="key" id="lang" type="button">English</button>
+  </nav>
+</header>
+<main>
+  <section class="sky">
+    <div class="clouds"></div>
+    <div class="wrap hero">
+      <div class="intro">
+        <div class="tag"><i></i><span data-en="PYTHON EDITION">PYTHON 会诊版</span></div>
+        <h1 data-en="Moyu Hospital">摸鱼医院</h1>
+        <h2 data-en="300 odd illnesses. One Python prescription at a time.">300 种怪病，等你写处方。</h2>
+        <p data-en="Build a hospital, hire your team and treat patients with Python. Clear three weeks of cases to open the next hospital.">从一间空医院开始，建科室、招员工，用 Python 解决疑难杂症。每三周一院，全部治愈才能解锁下一院。</p>
+        <a href="#play" id="start" class="start"><span class="playIcon"></span><span data-en="Start a shift">开始接诊</span></a>
+        <small data-en="Play in your browser · Saves on this device">无需安装 · 本机自动存档</small>
+      </div>
+      <figure>
+        <div class="screen"><video id="trailer" preload="metadata" playsinline poster="art/cover.jpg" controls aria-label="30 秒实机预览 / Gameplay preview" src="preview.mp4"></video>
+          <button id="watch" aria-label="播放预览 / Play preview"><span class="playIcon"></span></button>
+        </div>
+        <figcaption><span class="lamp"></span><b data-en="Gameplay preview">实机快速预览</b><span>00:30</span></figcaption>
+      </figure>
+    </div>
+    <div class="town" aria-hidden="true"><div class="cast"><img src="art/frozen.png" alt=""><img src="art/popcorn.png" alt=""><img src="art/medic.png" alt=""><img src="art/koi.png" alt=""></div></div>
+  </section>
+  <section id="guide" class="wrap">
+    <h2><span data-en="Your first shift">院长上岗指南</span></h2>
+    <div class="steps">
+      <article><img src="art/heroDoc.png" alt=""><div><b data-en="Build and hire">建院招人</b><p data-en="Buy land, open clinics and hire staff. Each unit gets cases from its own week.">买地扩建，给科室配齐员工。每间专科都会迎来带着对应病例的病人。</p></div></article>
+      <article><img src="art/patient.png" alt=""><div><b data-en="Care for the queue">安抚病人</b><p data-en="Give patients a seat, a snack or a joke. A failed case pays nothing and costs reputation.">摆好长椅和贩卖机，偶尔讲个冷笑话。治不好整单免收，还要扣声望。</p></div></article>
+      <article><span class="console" aria-hidden="true">&gt;_</span><div><b data-en="Run Python">运行 Python</b><p data-en="Choose, fill in, fix two lines or write code. Try input() and print() in a case before submitting.">选择、填充、两行改错、综合编程。在病例中运行代码，用 input() 输入，用 print() 查看输出。</p></div></article>
+    </div>
+  </section>
+</main>
+<footer class="wrap"><span data-en="4 hospitals · 12 weeks · 300 original cases">4 所医院 · 12 周课程 · 300 个原创病例</span><span>MicroPython · WebAssembly</span></footer>
+</div>
+<section id="play" hidden>
+  <div class="bar"><a href="#" id="back" data-en="← Home">← 返回首页</a><span data-en="Moyu Hospital · Python">摸鱼医院 · Python 会诊版</span><button id="fullscreen" data-en="Full screen">全屏游戏</button></div>
+  <div id="gameHost"></div>
+</section>
+</body></html>

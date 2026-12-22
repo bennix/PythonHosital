@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1,user-scalable=no">
+  <title>摸鱼医院 · 鱼丸镇</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="map" aria-label="医院地图，拖动平移，滚轮缩放"></canvas>
+  <canvas id="overlay"></canvas>
+  <header class="frame" id="brand">
+    <i data-icon="logo"></i><div><b>摸鱼医院</b><span id="level"></span></div>
+    <button data-do="lang" id="lang" title="中文 / English">EN</button>
+  </header>
+  <nav class="frame" id="stats" aria-label="经营数据">
+    <button data-do="finance"><i data-icon="cash"></i><div>资金<b id="cash"></b></div></button>
+    <button data-do="goal"><i data-icon="rep"></i><div>声望<b id="rep"></b></div></button>
+    <button data-do="patients" title="当前院区在院人数"><i data-icon="inside"></i><div>在院<b id="inside"></b></div></button>
+    <button data-do="goal" title="所有院区累计治愈"><i data-icon="cured"></i><div>治愈<b id="cured"></b></div></button>
+  </nav>
+  <div id="options">
+    <button class="key" id="sites" data-do="sites" title="院区与购地"><i data-icon="sites"></i><span>院区<b id="siteName"></b></span><em hidden></em></button>
+    <button class="key" data-do="mail" aria-label="院长信箱" title="院长信箱"><i data-icon="mail"></i><em hidden></em></button>
+    <button class="key" data-do="sound" aria-label="切换音效" title="切换音效"><i id="sound" data-icon="sound"></i></button>
+    <button class="key" data-do="settings" aria-label="游戏菜单" title="游戏菜单"><i data-icon="settings"></i></button>
+  </div>
+  <button class="frame" id="event" data-do="mail" hidden></button>
+  <button class="frame" id="listing" data-do="sites" hidden></button>
+  <section class="frame" id="time">
+    <div><i data-icon="sun"></i><b id="date"></b></div>
+    <div class="speed">
+      <button data-do="speed:0" aria-label="暂停" title="暂停（空格）"><span class="pause"></span></button>
+      <button data-do="speed:1" aria-label="正常速度" title="正常速度（1）"><span></span></button>
+      <button data-do="speed:2" aria-label="两倍速度" title="两倍速度（2）"><span></span><span></span></button>
+      <button data-do="speed:4" aria-label="四倍速度" title="四倍速度（3）"><span></span><span></span><span></span></button>
+    </div>
+  </section>
+  <nav id="dock" class="frame" aria-label="管理工具"></nav>
+  <aside id="overview">
+    <div class="frame"><canvas width="150" height="75" id="mini" title="点击定位"></canvas></div>
+    <div id="zoom">
+      <button class="key" data-do="plus" aria-label="放大" title="放大">+</button>
+      <button class="key" data-do="home" aria-label="回到全景" title="回到全景"><i data-icon="target"></i></button>
+      <button class="key" data-do="minus" aria-label="缩小" title="缩小">−</button>
+    </div>
+  </aside>
+  <div class="frame" id="tool" hidden></div>
+  <div class="frame" id="toast" role="status" hidden></div>
+  <div id="shade" hidden><section role="dialog" aria-modal="true" aria-labelledby="heading" id="sheet" class="frame"></section></div>
+  <script src="i18n.js"></script>
+  <script src="sim.js"></script>
+  <script src="art.js"></script>
+  <script src="world.js"></script>
+  <script src="radio.js"></script>
+  <script src="radio-en.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
